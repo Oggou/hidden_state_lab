@@ -57,4 +57,3 @@ def generate(seed, n, family):
         raise RuntimeError(("Simulation drift exceeded tolerance", family, diag.tolist()))
     return clean, dict(impacts=n * _IMPACTS, max_normal_error=float(diag[0]),
                        max_tangent_error=float(diag[1]), max_energy_balance_error=float(diag[2]))
-
