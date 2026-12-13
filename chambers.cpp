@@ -24,10 +24,10 @@ struct Table {
         shape.enableHitEvents = true;
     }
     ~Table() { b2DestroyWorld(w); }
-    void wall(float y, float angle) {
+    void wall(float y, b2Rot rotation) {
         auto def = b2DefaultBodyDef();
         def.position = {0,y};
-        def.rotation = b2MakeRot(angle);
+        def.rotation = rotation;
         auto body = b2CreateBody(w,&def);
         auto box = b2MakeBox(10,.1f);
         b2CreatePolygonShape(body,&shape,&box);
@@ -70,8 +70,8 @@ extern "C" int hs_trace(int count, int T, const float *initial, const float *c,
     for(int r=0; r<count; ++r) {
         if(k[r]<0 || k[r]>capacity || !(std::abs(c[r])<=1)) return -4;
         Table table;
-        table.wall(.35f,0);
-        table.wall(-.35f,0);
+        table.wall(.35f,{1,0});
+        table.wall(-.35f,{1,0});
         const auto p = table.puck({0,0},{initial[r],3});
         float s[capacity]{};
         const float q = std::sqrt(1.f-c[r]*c[r]);
@@ -105,14 +105,14 @@ extern "C" int hs_trace(int count, int T, const float *initial, const float *c,
 // lambda adds a shear to rail C. At lambda=0 all impacts are unedited.
 extern "C" int hs_rails(int N, int M, const float *in, const float *lambda,
         float *after, int32_t *steps, float *diag) {
-    constexpr float angles[3] = {0,.7853981633974483f,.4636476090008061f};
+    constexpr b2Vec2 directions[3] = {{1,0},{.7071067812f,.7071067812f},{.894427191f,.4472135955f}};
     std::fill_n(diag,2,0.f);
     for(int r=0;r<N;++r) for(int j=0;j<3;++j) for(int shot=0;shot<M;++shot) {
         const int i = (3*r+j)*M+shot;
-        const auto rot = b2MakeRot(angles[j]);
+        const auto rot = b2MakeRotFromUnitVector(directions[j]);
         const b2Vec2 normal{-rot.s,rot.c}, tangent{rot.c,rot.s};
         Table table;
-        table.wall(0,angles[j]);
+        table.wall(0,rot);
         const auto body = table.puck(b2MulSV(.35f,normal),{in[2*i],in[2*i+1]});
         b2Vec2 v{},out{};
         steps[i] = table.hit(body,v,out);
