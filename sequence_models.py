@@ -133,7 +133,8 @@ def train_evaluate(train, dev, *, seed, device, epochs, outdir):
         "models": {},
     }
     modes = {"teacher_forced": 0, "rollout_after_1": 1,
-             "rollout_after_half": (dev_v.shape[1] - 1) // 2}
+             "rollout_after_half": (dev_v.shape[1] - 1) // 2,
+             "rollout_last_six": dev_v.shape[1] - 7}
     # Estimate one train-only least-squares coefficient to forecast hit 1.
     v0 = train_v[:, 0].astype(np.float64)
     prior = float((v0 @ train_v[:, 1]) / max(v0 @ v0, 1e-12))
