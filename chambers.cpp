@@ -128,3 +128,87 @@ extern "C" int hs_rails(int N, int M, const float *in, const float *lambda,
     }
     return 0;
 }
+
+
+// Examiner-only laws. Each row of params is [launch, c, w[3], rho[3]].
+// size is a lag or a number of oscillator pairs. The final diagnostic tracks
+// u^2 + stored squared amplitude + dissipated squared amplitude against u0^2.
+extern "C" int hs_blind(int n, int family, const int32_t *size, const float *params,
+                        float *obs, float *diag) {
+    enum { damper, delay, decay, long_delay, coupled, nonlinear };
+    constexpr int T = 24;
+    if(n<1 || n>100000 || family<damper || family>nonlinear ||
+       !size || !params || !obs || !diag) return -1;
+    std::fill_n(diag,3,0.f);
+    for(int r=0; r<n; ++r) {
+        const int m = size[r];
+        const float *a = params+8*r;
+        const float *w = a+2, *rho = a+5;
+        const double c = a[1], launch = a[0];
+        if(!(std::abs(launch)>=.6f && std::abs(launch)<=1.6f && c>0 && c<1) ||
+           (family==damper && m!=0) ||
+           ((family==delay || family==decay) && (m<1 || m>4)) ||
+           (family==long_delay && (m<5 || m>8)) ||
+           (family==coupled && (m<2 || m>3)) ||
+           (family==nonlinear && m!=1)) return -2;
+        for(int j=0;j<3;++j)
+            if(!std::isfinite(w[j]) || !(rho[j]>0 && rho[j]<=1)) return -3;
+
+        Table table;
+        table.wall(.35f,{1,0});
+        table.wall(-.35f,{1,0});
+        const auto p = table.puck({0,0},{a[0],3});
+        float *trace = obs+r*(T+1);
+        trace[0] = a[0];
+        double x[8]{}, y[3]{}, loss = 0;
+        const double q = std::sqrt(1-c*c);
+        for(int i=0;i<T;++i) {
+            b2Vec2 v{}, out{};
+            if(table.hit(p,v,out)<0 || v.y*out.y>=0) return r+1;
+            diag[0] = std::max(diag[0],std::abs(v.y+out.y));
+            diag[1] = std::max(diag[1],std::abs(v.x-out.x));
+            const double u = v.x;
+            double next = c*u;
+            if(family==damper) {
+                loss += (1-c*c)*u*u;
+            } else if(family==coupled) {
+                // Scatter against the normalized sum of the in-phase coordinates.
+                const double inv = 1/std::sqrt(double(m));
+                double h = 0;
+                for(int j=0;j<m;++j) h += inv*x[j];
+                next += q*h;
+                const double shift = (q*u-(1+c)*h)*inv;
+                for(int j=0;j<m;++j) {
+                    const double b = x[j]+shift, d = y[j], f = rho[j];
+                    const double co = std::cos(double(w[j])), si = std::sin(double(w[j]));
+                    loss += (1-f*f)*(b*b+d*d);
+                    x[j] = f*(co*b-si*d);
+                    y[j] = f*(si*b+co*d);
+                }
+            } else if(family==nonlinear) {
+                // The occupied hidden coordinate changes the phase, not the norm.
+                const double s = x[0];
+                const double theta = std::acos(c)+w[0]*s*s/(.5+s*s);
+                const double co = std::cos(theta), si = std::sin(theta);
+                next = co*u+si*s;
+                x[0] = co*s-si*u;
+            } else {
+                // Energy leaves a leaky delay line once per write, not every tick.
+                double &slot = x[i%m];
+                const double stored = q*u-c*slot;
+                next += q*slot;
+                const double f = family==decay ? rho[0] : 1.;
+                slot = f*stored;
+                loss += (1-f*f)*stored*stored;
+            }
+            b2Body_SetLinearVelocity(p,{float(next),out.y});
+            trace[i+1] = b2Body_GetLinearVelocity(p).x;
+            double total = loss+double(trace[i+1])*trace[i+1];
+            for(double z : x) total += z*z;
+            for(double z : y) total += z*z;
+            if(!std::isfinite(total)) return r+1;
+            diag[2] = std::max(diag[2],float(std::abs(total-launch*launch)));
+        }
+    }
+    return 0;
+}
